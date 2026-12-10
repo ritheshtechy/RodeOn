@@ -2,13 +2,13 @@ import { db, uid, STORES } from './db.js';
 import { esc, $, $$, num, optNum, money, km, litres, dur, clock, fmtDate, fmtTime, fmtDT, ymd, localDT, parseLocalDT, parseYMD, toCSV, download, fileToDataURL, dataURLToBlob, sha256, loadScript } from './util.js';
 import { parseQR, parsePaymentText, parseDocumentText, upiLink } from './parse.js';
 import { computeStats, periodRange, docStatus, actualMileage, estimateJourneyFuel, tripEarnings, SPEND_STATUSES } from './calc.js';
-import { startJourney, stopJourney, discardJourney, ensureWatching, onTrack, gpsState, activeJourneys, restartTracking, wakeLockActive } from './tracker.js';
+import { startJourney, stopJourney, discardJourney, ensureWatching, onTrack, gpsState, activeJourneys, restartTracking, wakeLockActive, startPreview, stopPreview } from './tracker.js';
 import { cloud, onCloud, initCloud, cloudConfig, signedIn, signIn, signUp, magicLink, googleSignIn, resetPassword, updatePassword, signOut, syncNow, deleteCloudAccount } from './cloud.js';
 import { field, area, select, check, seg, openSheet, closeSheet, closeAll, sheetOpen, confirmDlg, toast, icon } from './ui.js';
 
 // ---------------------------------------------------------------- state
 const S = { vehicles: [], journeys: [], fuel: [], expenses: [], commercial: [], documents: [], settings: {}, profile: null, vid: null, unlocked: false, period: 'week', pFrom: '', pTo: '', aVehicle: '', ledger: 'payments', ledgerFilter: 'all', tripsTab: 'journeys' };
-const DEFAULT_SETTINGS = { reminderOffsets: [30, 7, 1, 0], notifications: false, rideNotification: true, maxAccuracy: 35, keepAwake: true, demoGps: false, paymentLocation: false };
+const DEFAULT_SETTINGS = { reminderOffsets: [30, 7, 1, 0], notifications: false, rideNotification: true, maxAccuracy: 25, keepAwake: true, demoGps: false, paymentLocation: false };
 const FUEL_TYPES = ['Petrol', 'Diesel', 'CNG', 'Electric', 'E20 Petrol', 'Other'];
 const PAY_METHODS = ['UPI', 'Cash', 'Debit card', 'Credit card', 'Fuel card / wallet', 'Other'];
 const CATEGORIES = ['Engine oil', 'Servicing', 'Repairs', 'Tyres', 'Insurance', 'PUC', 'Parking', 'Tolls', 'Accessories', 'Other'];
@@ -62,16 +62,39 @@ function liveTick() {
   const now = Date.now();
   for (const el of $$('[data-elapsed]')) el.textContent = clock(now - +el.dataset.elapsed);
   for (const el of $$('[data-gps]')) el.innerHTML = gpsBadge();
+  const act = S.journeys.find(j => j.status === 'active' && j.vehicleId === S.vid);
+  const fresh = now - gpsState.lastFix < 8000;
+  for (const el of $$('[data-speed]')) el.textContent = gpsState.speed != null && fresh ? Math.round(gpsState.speed) : '–';
+  if (act) {
+    const el = now - act.startTs;
+    for (const e of $$('[data-dist]')) e.textContent = `${(act.distanceKm || 0).toFixed(2)} km`;
+    for (const e of $$('[data-avg]')) e.textContent = `${(el > 10000 ? act.distanceKm / (el / 3600000) : 0).toFixed(1)} km/h`;
+    for (const e of $$('[data-max]')) e.textContent = `${Math.round(act.maxSpeed || 0)} km/h`;
+    for (const e of $$('[data-start]')) e.textContent = act.startLoc ? `${act.startLoc.lat.toFixed(5)}, ${act.startLoc.lng.toFixed(5)} (±${Math.round(act.startLoc.acc)} m)` : 'Waiting for GPS lock…';
+  }
+  for (const e of $$('[data-coarse]')) e.hidden = !(gpsState.coarse && gpsState.status === 'weak');
+  for (const e of $$('[data-cacc]')) e.textContent = Math.round(gpsState.accuracy || 0);
+  for (const e of $$('[data-ready]')) e.innerHTML = readyLine();
+}
+function readyLine() {
+  if (S.settings.demoGps) return 'Demo GPS is on (Profile and settings).';
+  if (gpsState.mode === 'off') return `<button class="linkish light" data-act="gpscheck">Check GPS before you ride</button>`;
+  if (gpsState.status === 'good') return `GPS ready · ±${Math.round(gpsState.accuracy)} m`;
+  if (gpsState.status === 'weak') return `Waiting for an accurate fix · now ±${Math.round(gpsState.accuracy)} m`;
+  if (gpsState.status === 'error') return esc(gpsState.error);
+  return 'Finding GPS…';
 }
 
 function gpsBadge() {
-  const s = gpsState.status;
+  const s = gpsState.status, acc = gpsState.accuracy != null ? Math.round(gpsState.accuracy) : null;
   if (S.settings.demoGps) return `<span class="gps ok">Demo GPS</span>`;
   if (s === 'error') return `<span class="gps bad">${esc(gpsState.error)}</span>`;
-  if (s === 'weak') return `<span class="gps warn">Weak GPS · ±${Math.round(gpsState.accuracy)} m (ignored)</span>`;
-  if (s === 'good') return `<span class="gps ok">GPS ±${Math.round(gpsState.accuracy)} m</span>`;
-  return `<span class="gps">Finding GPS…</span>`;
+  if (s === 'weak') return `<span class="gps warn">${gpsState.coarse ? 'Approximate location' : 'Weak GPS'} ±${acc} m · not used</span>`;
+  if (s === 'good') return `<span class="gps ok">GPS locked ±${acc} m</span>`;
+  if (s === 'searching') return `<span class="gps">Finding GPS…</span>`;
+  return `<span class="gps">GPS off</span>`;
 }
+const coarseHint = () => `<div class="gps-help" data-coarse ${gpsState.coarse && gpsState.status === 'weak' ? '' : 'hidden'}><b>Your phone is giving an approximate location (±<span data-cacc>${Math.round(gpsState.accuracy || 0)}</span> m).</b> RodeOn ignores it so your distance stays correct. To get satellite GPS: Android Settings → Apps → Chrome → Permissions → Location → turn on <b>Use precise location</b>. Also check Settings → Location → Location services → <b>Google Location Accuracy</b> is on, then step outside with a clear view of the sky.</div>`;
 
 // ---------------------------------------------------------------- lock & onboarding
 function viewLock() {
@@ -113,19 +136,21 @@ function rideCard() {
   const others = S.journeys.filter(j => j.status === 'active' && j.vehicleId !== v.id);
   if (act) {
     const el = Date.now() - act.startTs;
-    const spd = el > 60000 ? act.distanceKm / (el / 3600000) : 0;
-    return `<section class="ride on" aria-live="polite">
+    const spd = el > 10000 ? act.distanceKm / (el / 3600000) : 0;
+    return `<section class="ride on">
       <div class="ride-top"><span class="ride-status"><i></i>Ride ON</span><span data-gps>${gpsBadge()}</span></div>
       <div class="dial">
         <svg viewBox="0 0 200 200" class="dial-svg" aria-hidden="true"><circle cx="100" cy="100" r="86" class="dial-track"/><circle cx="100" cy="100" r="86" class="dial-run"/></svg>
-        <div class="dial-c"><div class="big-num" data-elapsed="${act.startTs}">${clock(el)}</div><div class="muted">elapsed</div></div>
+        <div class="dial-c"><div class="big-num" data-speed>–</div><div class="muted">km/h now</div></div>
       </div>
       <div class="ride-stats">
-        <div><b>${km(act.distanceKm)}</b><span>distance</span></div>
-        <div><b>${spd.toFixed(1)} km/h</b><span>average speed</span></div>
-        <div><b>${fmtTime(act.startTs)}</b><span>started</span></div>
+        <div><b data-dist>${(act.distanceKm || 0).toFixed(2)} km</b><span>distance</span></div>
+        <div><b data-elapsed="${act.startTs}">${clock(el)}</b><span>elapsed</span></div>
+        <div><b data-avg>${spd.toFixed(1)} km/h</b><span>average</span></div>
       </div>
-      <p class="ride-meta">${icon('bike')} ${esc(vName(v.id))} · ${icon('pin')} ${act.startLoc ? `${act.startLoc.lat.toFixed(4)}, ${act.startLoc.lng.toFixed(4)}` : 'Start location not captured'}</p>
+      <p class="ride-meta">${icon('bike')} ${esc(vName(v.id))} · started ${fmtTime(act.startTs)} · max <span data-max>${Math.round(act.maxSpeed || 0)} km/h</span></p>
+      <p class="ride-meta">${icon('pin')} <span data-start>${act.startLoc ? `${act.startLoc.lat.toFixed(5)}, ${act.startLoc.lng.toFixed(5)} (±${Math.round(act.startLoc.acc)} m)` : 'Waiting for GPS lock…'}</span></p>
+      ${coarseHint()}
       <button class="ignition stop" data-act="stop" data-id="${act.id}"><span>STOP RIDE</span></button>
       <p class="hint">${S.settings.demoGps ? 'Demo GPS is simulating movement.' : 'Keep RodeOn open while riding. Browsers pause GPS when the screen is locked' + (wakeLockActive() ? ', so the screen is being kept awake.' : '.')}</p>
       ${others.length ? `<p class="hint">${others.map(o => `${esc(vName(o.vehicleId))} also has a ride in progress.`).join(' ')}</p>` : ''}
@@ -134,6 +159,8 @@ function rideCard() {
   return `<section class="ride">
     <div class="ride-top"><span class="ride-status off"><i></i>Ride OFF</span><span class="muted">${esc(vName(v.id))}</span></div>
     <button class="ignition" data-act="start"><span>START</span><small>tap to begin journey</small></button>
+    <p class="ready" data-ready>${readyLine()}</p>
+    ${coarseHint()}
     <p class="hint">Starts GPS tracking for ${esc(vName(v.id))}. Install RodeOn and long-press its icon for a START/STOP shortcut.</p>
     ${others.length ? `<p class="hint">${others.map(o => `${esc(vName(o.vehicleId))} has a ride in progress.`).join(' ')}</p>` : ''}
   </section>`;
@@ -226,6 +253,8 @@ async function journeySheet(id) {
       <dt>Vehicle</dt><dd>${esc(vName(j.vehicleId))}</dd>
       <dt>Start</dt><dd>${fmtDT(j.startTs)} · ${loc(j.startLoc)}</dd>
       <dt>End</dt><dd>${fmtDT(j.endTs)} · ${loc(j.endLoc)}</dd>
+      ${j.maxSpeed ? `<dt>Top speed</dt><dd>${Math.round(j.maxSpeed)} km/h</dd>` : ''}
+      ${j.gps ? `<dt>GPS quality</dt><dd>${j.gps.fixes} good fixes${j.gps.fixes ? `, average ±${Math.round(j.gps.avgAcc || j.gps.accSum / j.gps.fixes)} m, best ±${j.gps.bestAcc} m` : ''}${j.gps.rejected ? ` · ${j.gps.rejected} inaccurate fixes ignored` : ''}</dd>` : ''}
       <dt>GPS points</dt><dd>${pts.length}${j.gaps ? ` · ${j.gaps} signal gap${j.gaps > 1 ? 's' : ''} bridged in a straight line` : ''}${j.source === 'manual' ? ' · entered manually' : j.source === 'demo' ? ' · demo GPS' : ''}</dd>
       ${j.history?.length ? `<dt>Corrections</dt><dd>${j.history.map(h => `${fmtDT(h.ts)}: ${h.changes.map(c => esc(c.field)).join(', ')}`).join('<br>')}</dd>` : ''}
     </dl>
@@ -881,7 +910,7 @@ function viewAccount() {
     <p class="fine">Browsers show reminders when RodeOn is opened, and in the background only on browsers with periodic sync (Chrome on Android, installed app). For reminders that fire even if RodeOn never opens, use “Add reminders to calendar” in My vehicle.</p>
     <div class="row end"><button type="button" class="btn ghost" data-act="testnotif">Send test</button><button class="btn primary">Save</button></div></form>
   <form class="card form" data-form="gps"><h2>Journey tracking</h2>
-    ${select('Ignore GPS fixes less accurate than', 'maxAccuracy', [[20, '20 m (strict)'], [35, '35 m (recommended)'], [50, '50 m'], [100, '100 m (lenient)']], st.maxAccuracy)}
+    ${select('Ignore GPS fixes less accurate than', 'maxAccuracy', [[10, '10 m (strict, open sky)'], [15, '15 m'], [25, '25 m (recommended)'], [40, '40 m (dense city)']], st.maxAccuracy)}
     ${check('Keep the screen awake during rides', 'keepAwake', st.keepAwake)}
     ${check('Save GPS location with fuel payments', 'paymentLocation', st.paymentLocation)}
     ${check('Demo GPS: simulate a ride (for trying RodeOn on a computer)', 'demoGps', st.demoGps)}
@@ -1063,6 +1092,7 @@ const A = {
   },
   seed: () => seed(),
   cloudauth: () => authSheet(),
+  async gpscheck() { await startPreview(); liveTick(); },
   async google() { toast('Opening Google sign-in…'); await googleSignIn(); },
   cloudcfg: () => cloudCfgSheet(),
   async cloudsync() { await syncNow(); render(); toast(cloud.status === 'error' ? 'Sync failed: ' + cloud.error : 'Synced.', cloud.status === 'error' ? 'bad' : 'good'); },
@@ -1260,13 +1290,21 @@ document.addEventListener('change', async e => {
 window.addEventListener('hashchange', () => { closeAll(); render(); window.scrollTo(0, 0); });
 
 let trackRefresh = 0;
-onTrack(async () => {
-  if (Date.now() - trackRefresh < 1500) return;
+onTrack(async kind => {
+  if (kind === 'start' || kind === 'stop') { await reload(); if (route() === 'home' && !sheetOpen()) render(); rideNotification(); return; }
+  if (Date.now() - trackRefresh < 1000) { liveTick(); return; }
   trackRefresh = Date.now();
-  await reload();
-  if (route() === 'home' && !sheetOpen() && document.body.dataset.mode === 'app' && !document.activeElement?.matches('input,select,textarea')) render();
-  rideNotification();
+  S.journeys = (await db.all('journeys')).sort((a, b) => b.startTs - a.startTs);
+  liveTick();
 });
+setInterval(() => { if (S.journeys.some(j => j.status === 'active')) rideNotification(); }, 30000);
+// Pre-ride GPS check runs while the home screen is open, once location permission has been granted.
+async function autoPreview() {
+  if (route() !== 'home' || document.visibilityState !== 'visible' || document.body.dataset.mode !== 'app') { stopPreview(); return; }
+  try { const p = await navigator.permissions?.query({ name: 'geolocation' }); if (p?.state === 'granted') startPreview(); } catch { /* unsupported */ }
+}
+window.addEventListener('hashchange', autoPreview);
+document.addEventListener('visibilitychange', autoPreview);
 
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState !== 'visible') return;
@@ -1334,6 +1372,7 @@ async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(() => registerSync()).catch(() => {});
   await handleLaunchAction();
   checkReminders();
+  autoPreview();
   setInterval(checkReminders, 3600000);
   rideNotification();
 }

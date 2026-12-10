@@ -1,5 +1,5 @@
 // RodeOn service worker: offline app shell, Android share target, ride notification actions, background reminders.
-const VERSION = 'rodeon-v3';
+const VERSION = 'rodeon-v4';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/db.js', 'js/util.js', 'js/ui.js', 'js/parse.js', 'js/calc.js', 'js/tracker.js', 'js/cloud.js', 'js/config.js', 'vendor/jsQR.js', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge.png'];
 const LAZY = /vendor\/|fonts\.(googleapis|gstatic)\.com/; // OCR engine, PDF library and fonts are cached on first use
 
