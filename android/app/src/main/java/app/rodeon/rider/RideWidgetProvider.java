@@ -42,7 +42,8 @@ public class RideWidgetProvider extends AppWidgetProvider {
         v.setInt(R.id.widget_button, "setBackgroundResource", on ? R.drawable.widget_btn_stop : R.drawable.widget_btn_start);
         v.setInt(R.id.widget_dot, "setBackgroundResource", on ? R.drawable.widget_dot_on : R.drawable.widget_dot_off);
 
-        Intent toggle = new Intent(Intent.ACTION_VIEW, Uri.parse("rodeon://toggle"), context, MainActivity.class);
+        Intent toggle = new Intent(Intent.ACTION_VIEW, Uri.parse("rodeon://toggle"));
+        toggle.setClassName(context, context.getPackageName() + ".WidgetToggle");
         toggle.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         v.setOnClickPendingIntent(R.id.widget_button, PendingIntent.getActivity(context, 1, toggle, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
 

@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -22,7 +25,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- rodeon://toggle (widget), rodeon://auth (Google sign-in return) -->
+            <!-- rodeon://auth (sign-in return). rodeon://toggle is accepted only through the private WidgetToggle alias. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -31,6 +34,19 @@
             </intent-filter>
 
         </activity>
+
+        <!-- Only this app (the widget's PendingIntent) can reach the alias, so only the widget can start or stop a ride. -->
+        <activity-alias
+            android:name=".WidgetToggle"
+            android:targetActivity=".MainActivity"
+            android:exported="false" />
+
+        <!-- The location plugin ships its service as exported; nothing outside the app needs it. -->
+        <service
+            android:name="com.equimaps.capacitor_background_geolocation.BackgroundGeolocationService"
+            android:exported="false"
+            android:foregroundServiceType="location"
+            tools:replace="android:exported" />
 
         <receiver
             android:name=".RideWidgetProvider"

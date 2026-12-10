@@ -1,5 +1,5 @@
 import { db, uid, STORES } from './db.js';
-import { esc, $, $$, num, optNum, money, km, litres, dur, clock, fmtDate, fmtTime, fmtDT, ymd, localDT, parseLocalDT, parseYMD, toCSV, download, fileToDataURL, dataURLToBlob, sha256, loadScript } from './util.js';
+import { esc, $, $$, num, optNum, money, km, litres, dur, clock, fmtDate, fmtTime, fmtDT, ymd, localDT, parseLocalDT, parseYMD, toCSV, download, fileToDataURL, dataURLToBlob, loadScript, makePinLock, checkPinLock } from './util.js';
 import { parseQR, parsePaymentText, parseDocumentText, upiLink } from './parse.js';
 import { computeStats, periodRange, docStatus, actualMileage, estimateJourneyFuel, tripEarnings, SPEND_STATUSES } from './calc.js';
 import { startJourney, stopJourney, discardJourney, ensureWatching, onTrack, gpsState, activeJourneys, restartTracking, wakeLockActive, startPreview, stopPreview, openLocationSettings } from './tracker.js';
@@ -32,6 +32,11 @@ async function reload() {
   const [vehicles, journeys, fuel, expenses, commercial, documents] = await Promise.all(['vehicles', 'journeys', 'fuel', 'expenses', 'commercial', 'documents'].map(s => db.all(s)));
   Object.assign(S, { vehicles: vehicles.filter(v => !v.archived).sort((a, b) => a.createdAt - b.createdAt), allVehicles: vehicles, journeys: journeys.sort((a, b) => b.startTs - a.startTs), fuel: fuel.sort((a, b) => b.ts - a.ts), expenses: expenses.sort((a, b) => b.ts - a.ts), commercial: commercial.sort((a, b) => b.ts - a.ts), documents });
   S.settings = { ...DEFAULT_SETTINGS, ...(await db.kv('settings', {})) };
+  if (S.settings.pinHash) { // pre-1.2: the PIN hash lived in synced settings. Move it to this device only and strip it from the cloud copy.
+    if (!(await db.kv('lock', null))) await db.setKv('lock', { legacy: S.settings.pinHash });
+    delete S.settings.pinHash; await db.setKv('settings', S.settings);
+  }
+  S.lock = await db.kv('lock', null);
   S.profile = await db.kv('profile', null);
   S.vid = (await db.kv('currentVehicle', null)) || S.vehicles[0]?.id || null;
   if (S.vid && !veh(S.vid)) S.vid = S.vehicles[0]?.id || null;
@@ -62,7 +67,7 @@ let tick = null;
 async function render() {
   const main = $('#main');
   clearInterval(tick);
-  if (S.settings.pinHash && !S.unlocked) { document.body.dataset.mode = 'locked'; main.innerHTML = viewLock(); return; }
+  if (S.lock && !S.unlocked) { document.body.dataset.mode = 'locked'; main.innerHTML = viewLock(); return; }
   if (!S.profile || !S.vehicles.length) { document.body.dataset.mode = 'onboard'; main.innerHTML = viewOnboard(); return; }
   document.body.dataset.mode = 'app';
   const r = route();
@@ -936,8 +941,8 @@ function viewAccount() {
     ${check('Demo GPS: simulate a ride (for trying RodeOn on a computer)', 'demoGps', st.demoGps)}
     <div class="row end"><button class="btn primary">Save</button></div></form>
   <section class="card form"><h2>Security</h2>
-    <p class="muted">${st.pinHash ? 'An app PIN is set.' : 'No app PIN set.'}</p>
-    <form data-form="pin" class="row wrap"><input name="pin" type="password" inputmode="numeric" minlength="4" maxlength="8" placeholder="New 4–8 digit PIN" aria-label="New PIN" autocomplete="new-password"><button class="btn">${st.pinHash ? 'Change PIN' : 'Set PIN'}</button>${st.pinHash ? '<button type="button" class="btn ghost" data-act="rmpin">Remove PIN</button>' : ''}</form>
+    <p class="muted">${S.lock ? 'An app PIN is set on this device. It is not synced.' : 'No app PIN set on this device.'}</p>
+    <form data-form="pin" class="row wrap"><input name="pin" type="password" inputmode="numeric" minlength="4" maxlength="8" placeholder="New 4–8 digit PIN" aria-label="New PIN" autocomplete="new-password"><button class="btn">${S.lock ? 'Change PIN' : 'Set PIN'}</button>${S.lock ? '<button type="button" class="btn ghost" data-act="rmpin">Remove PIN</button>' : ''}</form>
     <p class="fine">Documents and screenshots are stored in this browser's private storage and never get a public URL. Anyone with access to this unlocked device and browser profile could read them.</p></section>
   <section class="card form"><h2>Your data</h2>
     <p class="muted">${S.journeys.length} journeys · ${S.fuel.length} fuel records · ${S.expenses.length} expenses · ${S.commercial.length} commercial trips · ${S.documents.length} documents. ${signedIn() ? `Kept on this device and synced to your cloud account (${esc(cloud.email)}).` : 'Stored on this device only; nothing is uploaded.'}</p>
@@ -988,6 +993,7 @@ async function backup() {
   const out = { app: 'RodeOn', version: 1, exportedAt: new Date().toISOString(), stores: {} };
   for (const s of STORES) {
     const rows = await db.all(s);
+    if (s === 'kv') { out.stores.kv = (await db.all('kv')).filter(r => r.id !== 'lock'); continue; }
     out.stores[s] = s === 'files' ? await Promise.all(rows.map(async f => ({ ...f, blob: await fileToDataURL(f.blob) }))) : rows;
   }
   download(`RodeOn-backup-${ymd()}.json`, JSON.stringify(out), 'application/json');
@@ -1102,7 +1108,7 @@ const A = {
   ics: () => icsExport(),
   async askperm() { if (!('Notification' in window)) return; const p = await Notification.requestPermission(); if (p === 'granted') { await saveSettings({ notifications: true }); registerSync(); } render(); },
   testnotif: () => { if (Notification?.permission !== 'granted') return toast('Allow notifications first.', 'bad'); notify('RodeOn test', { body: 'Notifications are working.', tag: 'test' }); },
-  async rmpin() { await saveSettings({ pinHash: null }); render(); toast('PIN removed.'); },
+  async rmpin() { await db.setKv('lock', null); S.lock = null; render(); toast('PIN removed.'); },
   backup: () => backup(),
   async persist() { const ok = await navigator.storage?.persist?.(); toast(ok ? 'Storage protected from automatic clean-up.' : 'The browser did not grant persistent storage. Installing RodeOn usually helps.'); },
   async wipe() {
@@ -1150,7 +1156,19 @@ function askNotifOnce() {
 
 // ---------------------------------------------------------------- FORMS
 const FORMS = {
-  async unlock(fd) { if ((await sha256('rodeon:' + fd.pin)) === S.settings.pinHash) { S.unlocked = true; render(); } else toast('Wrong PIN.', 'bad'); },
+  async unlock(fd) {
+    const wait = (S.pinBlockedUntil || 0) - Date.now();
+    if (wait > 0) return toast(`Too many wrong PINs. Try again in ${Math.ceil(wait / 1000)} s.`, 'bad');
+    if (await checkPinLock(S.lock, fd.pin)) {
+      S.pinFails = 0;
+      if (S.lock.legacy) { S.lock = await makePinLock(fd.pin); await db.setKv('lock', S.lock); }
+      S.unlocked = true; render();
+    } else {
+      S.pinFails = (S.pinFails || 0) + 1;
+      if (S.pinFails >= 5) S.pinBlockedUntil = Date.now() + 30000 * 2 ** Math.min(S.pinFails - 5, 6);
+      toast('Wrong PIN.', 'bad');
+    }
+  },
   async onboard(fd) {
     if (!S.profile) await db.setKv('profile', { name: fd.name.trim(), phone: fd.phone.trim() });
     const v = readVehicle(fd, { id: uid('v_') });
@@ -1286,7 +1304,7 @@ const FORMS = {
     registerSync(); render(); toast('Notification settings saved.'); checkReminders();
   },
   async gps(fd) { await saveSettings({ maxAccuracy: +fd.maxAccuracy, keepAwake: !!fd.keepAwake, paymentLocation: !!fd.paymentLocation, demoGps: !!fd.demoGps }); await restartTracking(); render(); toast('Tracking settings saved.'); },
-  async pin(fd) { if (!/^\d{4,8}$/.test(fd.pin)) return toast('Use 4 to 8 digits.', 'bad'); await saveSettings({ pinHash: await sha256('rodeon:' + fd.pin) }); S.unlocked = true; render(); toast('PIN set. You will need it each time RodeOn opens.', 'good'); },
+  async pin(fd) { if (!/^\d{4,8}$/.test(fd.pin)) return toast('Use 4 to 8 digits.', 'bad'); S.lock = await makePinLock(fd.pin); await db.setKv('lock', S.lock); S.unlocked = true; render(); toast('PIN set. You will need it each time RodeOn opens.', 'good'); },
 };
 
 // ---------------------------------------------------------------- wiring

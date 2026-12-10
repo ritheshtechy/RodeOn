@@ -26,7 +26,7 @@ export async function initCloud() {
   if (!url || !key) { set({ status: 'off' }); return null; }
   try {
     await loadScript('vendor/supabase.js');
-    sb = window.supabase.createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'rodeon-auth' } });
+    sb = window.supabase.createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: !isNative, storageKey: 'rodeon-auth', flowType: isNative ? 'pkce' : 'implicit' } });
     const { data } = await sb.auth.getSession();
     user = data.session?.user || null;
     sb.auth.onAuthStateChange((evt, session) => {
@@ -58,7 +58,8 @@ export async function googleSignIn() {
 }
 export async function magicLink(email) { const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: redirect() } }); if (error) throw error; }
 export async function resetPassword(email) { const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: redirect() }); if (error) throw error; }
-// Android: finish a sign-in that came back as rodeon://auth#access_token=…&refresh_token=… (or ?code=…).
+// Android: finish a sign-in that came back as rodeon://auth?code=… (PKCE). The code is useless without the verifier kept
+// in this app, so another app or web page that opens rodeon://auth cannot sign you in to its own account or steal a session.
 export async function handleAuthUrl(url) {
   if (!sb) await initCloud();
   if (!sb) return;
@@ -66,7 +67,7 @@ export async function handleAuthUrl(url) {
   const h = new URLSearchParams(u.hash.slice(1)), q = u.searchParams;
   try { await Browser?.close(); } catch { /* already closed */ }
   if (h.get('error_description') || q.get('error_description')) throw new Error(h.get('error_description') || q.get('error_description'));
-  if (h.get('access_token')) { const { error } = await sb.auth.setSession({ access_token: h.get('access_token'), refresh_token: h.get('refresh_token') }); if (error) throw error; }
+  if (h.get('access_token') && !isNative) { const { error } = await sb.auth.setSession({ access_token: h.get('access_token'), refresh_token: h.get('refresh_token') }); if (error) throw error; }
   else if (q.get('code')) { const { error } = await sb.auth.exchangeCodeForSession(q.get('code')); if (error) throw error; }
   if (h.get('type') === 'recovery') listeners.forEach(fn => fn('recovery'));
 }

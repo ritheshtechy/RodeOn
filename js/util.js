@@ -40,7 +40,8 @@ export function haversine(a, b) {
 }
 
 export function toCSV(rows, cols) {
-  const q = v => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  // Cells that a spreadsheet would run as a formula (=, +, -, @ at the start of text) get a leading ' (CSV injection).
+  const q = v => { let s = v == null ? '' : String(v); if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   return [cols.map(c => q(c[0])).join(','), ...rows.map(r => cols.map(c => q(typeof c[1] === 'function' ? c[1](r) : r[c[1]])).join(','))].join('\n');
 }
 
@@ -60,6 +61,25 @@ export const dataURLToBlob = async u => (await fetch(u)).blob();
 export async function sha256(text) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// PIN lock: PBKDF2-HMAC-SHA256 with a random 128-bit salt. Quantum-safe primitive; the stored record never leaves the device.
+const b64 = u8 => btoa(String.fromCharCode(...u8));
+const unb64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+export const PIN_ITER = 600000;
+async function pbkdf2(pin, salt, iter) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, key, 256));
+}
+export async function makePinLock(pin) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  return { v: 2, kdf: 'PBKDF2-SHA256', iter: PIN_ITER, salt: b64(salt), hash: b64(await pbkdf2(pin, salt, PIN_ITER)) };
+}
+const sameBytes = (a, b) => { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i]; return d === 0; };
+export async function checkPinLock(lock, pin) {
+  if (!lock) return false;
+  if (lock.legacy) return (await sha256('rodeon:' + pin)) === lock.legacy; // pre-1.2 unsalted hash, upgraded on success
+  return sameBytes(await pbkdf2(pin, unb64(lock.salt), lock.iter), unb64(lock.hash));
 }
 
 const scripts = {};
