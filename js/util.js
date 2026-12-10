@@ -44,8 +44,10 @@ export function toCSV(rows, cols) {
   return [cols.map(c => q(c[0])).join(','), ...rows.map(r => cols.map(c => q(typeof c[1] === 'function' ? c[1](r) : r[c[1]])).join(','))].join('\n');
 }
 
+import { isNative, shareFile } from './native.js';
 export function download(name, data, type = 'text/plain') {
   const blob = data instanceof Blob ? data : new Blob([data], { type });
+  if (isNative) return shareFile(name, blob);
   const url = URL.createObjectURL(blob);
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   document.body.appendChild(a); a.click(); a.remove();

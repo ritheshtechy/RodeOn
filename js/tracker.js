@@ -11,6 +11,7 @@
 // Every accepted fix is written to IndexedDB immediately, so a reload or crash never loses the ride.
 import { db, uid } from './db.js';
 import { haversine } from './util.js';
+import { isNative, BG } from './native.js';
 
 const listeners = new Set();
 let watchId = null, demoTimer = null, wakeLock = null, previewTimer = null;
@@ -135,7 +136,37 @@ async function accept(j, p, good, maxAcc) {
   await db.put('journeys', j);
 }
 
-function startWatch() {
+// Android app: a foreground location service keeps GPS running with the screen locked.
+let bgGen = 0, bgActive = null; // { gen, id } of the current native watcher
+function startNativeWatch(background) {
+  if (bgActive) return;
+  const gen = ++bgGen;
+  bgActive = { gen, id: null };
+  gpsState.status = 'searching'; gpsState.error = '';
+  BG.addWatcher({
+    backgroundMessage: background ? 'Tracking your ride. Tap to open RodeOn.' : undefined,
+    backgroundTitle: 'RodeOn · Ride ON',
+    requestPermissions: true, stale: false, distanceFilter: 0,
+  }, (loc, err) => {
+    if (bgActive?.gen !== gen) return;
+    if (err) {
+      gpsState.status = 'error';
+      gpsState.error = err.code === 'NOT_AUTHORIZED' ? 'Location permission denied. Allow precise location for RodeOn in Android settings.' : (err.message || 'Location unavailable');
+      emit('status'); return;
+    }
+    if (loc) onPos({ lat: loc.latitude, lng: loc.longitude, acc: loc.accuracy, speed: loc.speed, ts: loc.time || Date.now() });
+  }).then(id => { if (bgActive?.gen === gen) bgActive.id = id; else BG.removeWatcher({ id }).catch(() => {}); })
+    .catch(e => { if (bgActive?.gen === gen) bgActive = null; gpsState.status = 'error'; gpsState.error = e.message; emit('status'); });
+}
+function clearNativeWatch() {
+  if (!bgActive) return;
+  if (bgActive.id) BG.removeWatcher({ id: bgActive.id }).catch(() => {});
+  bgActive = null;
+}
+export const openLocationSettings = () => BG?.openSettings();
+
+function startWatch(background = true) {
+  if (isNative) { startNativeWatch(background); return; }
   if (watchId != null) return;
   if (!('geolocation' in navigator)) { gpsState.status = 'error'; gpsState.error = 'This browser has no location support'; emit('status'); return; }
   gpsState.status = 'searching'; gpsState.error = '';
@@ -173,17 +204,18 @@ export async function startPreview(ms = 90000) {
   const st = await settings();
   if (st.demoGps) return;
   gpsState.mode = 'preview';
-  startWatch();
+  startWatch(false);
   clearTimeout(previewTimer);
   previewTimer = setTimeout(stopPreview, ms);
   emit('status');
 }
 export function stopPreview() {
   clearTimeout(previewTimer); previewTimer = null;
-  if (gpsState.mode === 'preview') { if (watchId != null) navigator.geolocation.clearWatch(watchId); watchId = null; gpsState.mode = 'off'; gpsState.status = 'idle'; emit('status'); }
+  if (gpsState.mode === 'preview') { clearNativeWatch(); if (watchId != null) navigator.geolocation.clearWatch(watchId); watchId = null; gpsState.mode = 'off'; gpsState.status = 'idle'; emit('status'); }
 }
 
 function stopWatching() {
+  clearNativeWatch();
   if (watchId != null) navigator.geolocation.clearWatch(watchId);
   watchId = null; clearInterval(demoTimer); demoTimer = null; gpsState.status = 'idle'; gpsState.mode = 'off'; gpsState.speed = null;
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }

@@ -1,0 +1,12 @@
+{
+  "appId": "app.rodeon.rider",
+  "appName": "RodeOn",
+  "webDir": "www",
+  "android": {
+    "useLegacyBridge": true,
+    "backgroundColor": "#1b1f23"
+  },
+  "plugins": {
+    "LocalNotifications": { "smallIcon": "ic_stat_rodeon", "iconColor": "#FF5A1A" }
+  }
+}

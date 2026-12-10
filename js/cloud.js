@@ -4,6 +4,9 @@
 import { db, SYNCED, KV_SYNCED, onLocalChange } from './db.js';
 import { loadScript } from './util.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, FILE_BUCKET } from './config.js';
+import { isNative, Browser } from './native.js';
+// Where Supabase sends people back after Google, magic links and email confirmation.
+const redirect = () => (isNative ? 'rodeon://auth' : location.origin + location.pathname);
 
 let sb = null, user = null, timer = null, running = null;
 const listeners = new Set();
@@ -39,15 +42,34 @@ export async function initCloud() {
 }
 
 export const signedIn = () => !!user;
-export async function signUp(email, password) { const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } }); if (error) throw error; return data; }
+export async function signUp(email, password) { const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: redirect() } }); if (error) throw error; return data; }
 export async function signIn(email, password) { const { error } = await sb.auth.signInWithPassword({ email, password }); if (error) throw error; }
 export async function googleSignIn() {
   if (!sb) throw new Error('Cloud sync is not set up yet.');
-  const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } } });
+  if (isNative) {
+    // Google blocks sign-in inside app WebViews, so open it in a Chrome Custom Tab and come back via rodeon://auth.
+    const { data, error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: redirect(), skipBrowserRedirect: true, queryParams: { prompt: 'select_account' } } });
+    if (error) throw error;
+    await Browser.open({ url: data.url });
+    return;
+  }
+  const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: redirect(), queryParams: { prompt: 'select_account' } } });
   if (error) throw error;
 }
-export async function magicLink(email) { const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } }); if (error) throw error; }
-export async function resetPassword(email) { const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname }); if (error) throw error; }
+export async function magicLink(email) { const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: redirect() } }); if (error) throw error; }
+export async function resetPassword(email) { const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: redirect() }); if (error) throw error; }
+// Android: finish a sign-in that came back as rodeon://auth#access_token=…&refresh_token=… (or ?code=…).
+export async function handleAuthUrl(url) {
+  if (!sb) await initCloud();
+  if (!sb) return;
+  const u = new URL(url.replace('rodeon://', 'https://rodeon.invalid/'));
+  const h = new URLSearchParams(u.hash.slice(1)), q = u.searchParams;
+  try { await Browser?.close(); } catch { /* already closed */ }
+  if (h.get('error_description') || q.get('error_description')) throw new Error(h.get('error_description') || q.get('error_description'));
+  if (h.get('access_token')) { const { error } = await sb.auth.setSession({ access_token: h.get('access_token'), refresh_token: h.get('refresh_token') }); if (error) throw error; }
+  else if (q.get('code')) { const { error } = await sb.auth.exchangeCodeForSession(q.get('code')); if (error) throw error; }
+  if (h.get('type') === 'recovery') listeners.forEach(fn => fn('recovery'));
+}
 export async function updatePassword(password) { const { error } = await sb.auth.updateUser({ password }); if (error) throw error; }
 export async function signOut() { await sb?.auth.signOut(); user = null; await db.setKv('lastPull', null); await db.setKv('syncedUser', null); set({ status: 'signedout', email: '' }); }
 

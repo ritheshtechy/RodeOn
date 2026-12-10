@@ -1,0 +1,8 @@
+android
+node_modules
+www
+scripts
+.github
+capacitor.config.json
+package.json
+package-lock.json

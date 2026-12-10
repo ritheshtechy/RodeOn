@@ -2,13 +2,14 @@ import { db, uid, STORES } from './db.js';
 import { esc, $, $$, num, optNum, money, km, litres, dur, clock, fmtDate, fmtTime, fmtDT, ymd, localDT, parseLocalDT, parseYMD, toCSV, download, fileToDataURL, dataURLToBlob, sha256, loadScript } from './util.js';
 import { parseQR, parsePaymentText, parseDocumentText, upiLink } from './parse.js';
 import { computeStats, periodRange, docStatus, actualMileage, estimateJourneyFuel, tripEarnings, SPEND_STATUSES } from './calc.js';
-import { startJourney, stopJourney, discardJourney, ensureWatching, onTrack, gpsState, activeJourneys, restartTracking, wakeLockActive, startPreview, stopPreview } from './tracker.js';
-import { cloud, onCloud, initCloud, cloudConfig, signedIn, signIn, signUp, magicLink, googleSignIn, resetPassword, updatePassword, signOut, syncNow, deleteCloudAccount } from './cloud.js';
+import { startJourney, stopJourney, discardJourney, ensureWatching, onTrack, gpsState, activeJourneys, restartTracking, wakeLockActive, startPreview, stopPreview, openLocationSettings } from './tracker.js';
+import { cloud, onCloud, initCloud, cloudConfig, signedIn, signIn, signUp, magicLink, googleSignIn, resetPassword, updatePassword, signOut, syncNow, deleteCloudAccount, handleAuthUrl } from './cloud.js';
+import { isNative, Widget, App as CapApp, LN, scheduleDocReminders } from './native.js';
 import { field, area, select, check, seg, openSheet, closeSheet, closeAll, sheetOpen, confirmDlg, toast, icon } from './ui.js';
 
 // ---------------------------------------------------------------- state
 const S = { vehicles: [], journeys: [], fuel: [], expenses: [], commercial: [], documents: [], settings: {}, profile: null, vid: null, unlocked: false, period: 'week', pFrom: '', pTo: '', aVehicle: '', ledger: 'payments', ledgerFilter: 'all', tripsTab: 'journeys' };
-const DEFAULT_SETTINGS = { reminderOffsets: [30, 7, 1, 0], notifications: false, rideNotification: true, maxAccuracy: 25, keepAwake: true, demoGps: false, paymentLocation: false };
+const DEFAULT_SETTINGS = { reminderOffsets: [30, 7, 1, 0], notifications: isNative, rideNotification: true, maxAccuracy: 25, keepAwake: true, demoGps: false, paymentLocation: false };
 const FUEL_TYPES = ['Petrol', 'Diesel', 'CNG', 'Electric', 'E20 Petrol', 'Other'];
 const PAY_METHODS = ['UPI', 'Cash', 'Debit card', 'Credit card', 'Fuel card / wallet', 'Other'];
 const CATEGORIES = ['Engine oil', 'Servicing', 'Repairs', 'Tyres', 'Insurance', 'PUC', 'Parking', 'Tolls', 'Accessories', 'Other'];
@@ -34,6 +35,22 @@ async function reload() {
   S.profile = await db.kv('profile', null);
   S.vid = (await db.kv('currentVehicle', null)) || S.vehicles[0]?.id || null;
   if (S.vid && !veh(S.vid)) S.vid = S.vehicles[0]?.id || null;
+  if (isNative) { scheduleDocReminders(S.documents, S.settings.reminderOffsets, S.settings.notifications !== false, docLabel); syncWidget(); }
+}
+
+// Android home-screen widget: mirrors the ride state.
+let widgetSig = '';
+function syncWidget() {
+  if (!Widget) return;
+  const act = S.journeys.find(j => j.status === 'active');
+  const last = S.journeys.find(j => j.status === 'done');
+  const w = act
+    ? { on: true, title: `Ride ON · ${vName(act.vehicleId)}`, subtitle: `${(act.distanceKm || 0).toFixed(1)} km · since ${fmtTime(act.startTs)}` }
+    : { on: false, title: `Ride OFF${S.vehicles.length ? ' · ' + vName(S.vid) : ''}`, subtitle: last ? `Last ride ${km(last.distanceKm)} · ${fmtDate(last.startTs)}` : 'Tap START to begin a journey' };
+  const sig = JSON.stringify(w);
+  if (sig === widgetSig) return;
+  widgetSig = sig;
+  Widget.update(w).catch(() => {});
 }
 const saveSettings = async patch => { S.settings = { ...S.settings, ...patch }; await db.setKv('settings', S.settings); };
 
@@ -152,7 +169,7 @@ function rideCard() {
       <p class="ride-meta">${icon('pin')} <span data-start>${act.startLoc ? `${act.startLoc.lat.toFixed(5)}, ${act.startLoc.lng.toFixed(5)} (±${Math.round(act.startLoc.acc)} m)` : 'Waiting for GPS lock…'}</span></p>
       ${coarseHint()}
       <button class="ignition stop" data-act="stop" data-id="${act.id}"><span>STOP RIDE</span></button>
-      <p class="hint">${S.settings.demoGps ? 'Demo GPS is simulating movement.' : 'Keep RodeOn open while riding. Browsers pause GPS when the screen is locked' + (wakeLockActive() ? ', so the screen is being kept awake.' : '.')}</p>
+      <p class="hint">${S.settings.demoGps ? 'Demo GPS is simulating movement.' : isNative ? 'You can lock the phone. Tracking continues in the background while the "RodeOn · Ride ON" notification shows.' : 'Keep RodeOn open while riding. Browsers pause GPS when the screen is locked' + (wakeLockActive() ? ', so the screen is being kept awake.' : '.')}</p>
       ${others.length ? `<p class="hint">${others.map(o => `${esc(vName(o.vehicleId))} also has a ride in progress.`).join(' ')}</p>` : ''}
     </section>`;
   }
@@ -161,7 +178,7 @@ function rideCard() {
     <button class="ignition" data-act="start"><span>START</span><small>tap to begin journey</small></button>
     <p class="ready" data-ready>${readyLine()}</p>
     ${coarseHint()}
-    <p class="hint">Starts GPS tracking for ${esc(vName(v.id))}. Install RodeOn and long-press its icon for a START/STOP shortcut.</p>
+    <p class="hint">${isNative ? `Starts GPS tracking for ${esc(vName(v.id))}. It keeps tracking with the screen locked. <button class="linkish light" data-act="pinwidget">Add the START/STOP widget</button>` : `Starts GPS tracking for ${esc(vName(v.id))}. Install RodeOn and long-press its icon for a START/STOP shortcut.`}</p>
     ${others.length ? `<p class="hint">${others.map(o => `${esc(vName(o.vehicleId))} has a ride in progress.`).join(' ')}</p>` : ''}
   </section>`;
 }
@@ -897,6 +914,9 @@ function viewAccount() {
   return `<div class="view-h"><h1>Profile and settings</h1></div>
   <div class="two-col">
   ${cloudCard()}
+  ${isNative ? `<section class="card form"><h2>Android app</h2>
+    <p class="muted">For tracking with the screen locked, set Location to <b>Allow only while using the app</b> or <b>Allow all the time</b>, turn on <b>Use precise location</b>, and set Battery to <b>Unrestricted</b> so the phone does not stop RodeOn mid-ride.</p>
+    <div class="row wrap"><button class="btn" data-act="locsettings">Open RodeOn's Android settings</button><button class="btn" data-act="pinwidget">Add home-screen widget</button></div></section>` : ''}
   <form class="card form" data-form="profile"><h2>Profile</h2>
     <div class="grid2">${field('Name', 'name', p.name, 'text', 'required')}${field('Mobile', 'phone', p.phone, 'tel')}</div>
     ${field('Email (optional)', 'email', p.email, 'email')}
@@ -1026,7 +1046,7 @@ async function seed() {
 // ---------------------------------------------------------------- ACTIONS
 const A = {
   async start() {
-    try { await startJourney(S.vid); await reload(); render(); rideNotification(); toast('Ride started. Drive safe.', 'good'); askNotifOnce(); }
+    try { if (isNative) await ensureNotifPerm(); await startJourney(S.vid); await reload(); render(); rideNotification(); toast('Ride started. Drive safe.', 'good'); askNotifOnce(); }
     catch (e) { toast(e.message, 'bad'); }
   },
   async stop(el) {
@@ -1092,6 +1112,13 @@ const A = {
   },
   seed: () => seed(),
   cloudauth: () => authSheet(),
+  async pinwidget() {
+    const st = await Widget.status();
+    if (st.installed) return toast('The RodeOn widget is already on your home screen.');
+    if (st.canPin) { await Widget.pin(); return; }
+    openSheet('Add the RodeOn widget', `<p class="lead">Long-press an empty spot on your home screen, tap <b>Widgets</b>, find <b>RodeOn</b> and drag the ride widget onto the screen.</p><p class="muted">Tap START on the widget, then lock your phone. Tap STOP when you arrive.</p>`);
+  },
+  locsettings: () => openLocationSettings(),
   async gpscheck() { await startPreview(); liveTick(); },
   async google() { toast('Opening Google sign-in…'); await googleSignIn(); },
   cloudcfg: () => cloudCfgSheet(),
@@ -1289,9 +1316,10 @@ document.addEventListener('change', async e => {
 });
 window.addEventListener('hashchange', () => { closeAll(); render(); window.scrollTo(0, 0); });
 
-let trackRefresh = 0;
+let trackRefresh = 0, widgetTick = 0;
 onTrack(async kind => {
   if (kind === 'start' || kind === 'stop') { await reload(); if (route() === 'home' && !sheetOpen()) render(); rideNotification(); return; }
+  if (isNative && Date.now() - widgetTick > 15000) { widgetTick = Date.now(); S.journeys = (await db.all('journeys')).sort((a, b) => b.startTs - a.startTs); syncWidget(); }
   if (Date.now() - trackRefresh < 1000) { liveTick(); return; }
   trackRefresh = Date.now();
   S.journeys = (await db.all('journeys')).sort((a, b) => b.startTs - a.startTs);
@@ -1301,6 +1329,7 @@ setInterval(() => { if (S.journeys.some(j => j.status === 'active')) rideNotific
 // Pre-ride GPS check runs while the home screen is open, once location permission has been granted.
 async function autoPreview() {
   if (route() !== 'home' || document.visibilityState !== 'visible' || document.body.dataset.mode !== 'app') { stopPreview(); return; }
+  if (isNative) { startPreview(); return; }
   try { const p = await navigator.permissions?.query({ name: 'geolocation' }); if (p?.state === 'granted') startPreview(); } catch { /* unsupported */ }
 }
 window.addEventListener('hashchange', autoPreview);
@@ -1359,6 +1388,45 @@ async function handleLaunchAction() {
   if (params.has('shared')) await openShared();
 }
 
+// ---------------------------------------------------------------- Android app hooks
+let toggling = false;
+// Android 13+: the "Ride ON" tracking notification needs notification permission.
+async function ensureNotifPerm() {
+  if (!LN) return;
+  try { const p = await LN.checkPermissions(); if (p.display !== 'granted') await LN.requestPermissions(); } catch { /* ignore */ }
+}
+async function nativeToggle() {
+  if (toggling) return;
+  toggling = true;
+  try {
+    await reload();
+    if (!S.vehicles.length) { toast('Set up your vehicle in RodeOn first.'); return; }
+    const cur = S.journeys.find(j => j.status === 'active' && j.vehicleId === S.vid) || S.journeys.find(j => j.status === 'active');
+    if (cur) { await stopJourney(cur.id); await reload(); toast(`Ride saved: ${km(cur.distanceKm)}.`, 'good'); }
+    else { await ensureNotifPerm(); await startJourney(S.vid); await reload(); toast('Ride started. You can lock your phone.', 'good'); }
+    syncWidget();
+    if (document.body.dataset.mode === 'app' && route() === 'home' && !sheetOpen()) render();
+    // Started from the widget: go back to the home screen so the rider never has to use the app.
+    setTimeout(() => Widget.moveToBack().catch(() => {}), 900);
+  } catch (e) { toast(e.message, 'bad'); } finally { toggling = false; }
+}
+async function onAppUrl(url) {
+  if (!url) return;
+  if (url.startsWith('rodeon://toggle')) return nativeToggle();
+  if (url.startsWith('rodeon://auth')) { try { await handleAuthUrl(url); toast('Signed in. Syncing your records…', 'good'); } catch (e) { toast('Sign-in failed: ' + e.message, 'bad'); } }
+}
+async function setupNative() {
+  document.documentElement.classList.add('native');
+  CapApp.addListener('appUrlOpen', e => onAppUrl(e.url));
+  CapApp.addListener('backButton', () => {
+    if (sheetOpen()) closeSheet();
+    else if (route() !== 'home') location.hash = '#home';
+    else Widget.moveToBack();
+  });
+  CapApp.addListener('resume', async () => { await reload(); if (!sheetOpen()) render(); });
+  try { const l = await CapApp.getLaunchUrl(); if (l?.url) onAppUrl(l.url); } catch { /* none */ }
+}
+
 async function boot() {
   try {
     await reload();
@@ -1369,7 +1437,8 @@ async function boot() {
   render();
   initCloud().then(() => render());
   if ((await activeJourneys()).length) { await ensureWatching(); toast('Recovered your ride in progress. Tracking resumed.'); }
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(() => registerSync()).catch(() => {});
+  if (isNative) setupNative();
+  else if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(() => registerSync()).catch(() => {});
   await handleLaunchAction();
   checkReminders();
   autoPreview();

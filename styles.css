@@ -12,7 +12,7 @@ LAYOUT  phone-first single column with bottom nav; sidebar nav and two columns f
   --teal:light-dark(#0b7d72,#3cc7b6);--red:light-dark(#c62828,#ff6b6b);--amber:light-dark(#a35b00,#ffb547);
   --personal:light-dark(#0b7d72,#3cc7b6);--commercial:light-dark(#d9480f,#ff8a55);--other:light-dark(#6b7280,#9aa3aa);
   --soft:light-dark(#f6f6f3,#1f2327);--r:16px;--hf:'Barlow Semi Condensed','Arial Narrow',system-ui,sans-serif;
-  --safe-b:env(safe-area-inset-bottom,0px);--safe-t:env(safe-area-inset-top,0px)}
+  --safe-b:max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px));--safe-t:max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px))}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
