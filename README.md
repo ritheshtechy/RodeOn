@@ -9,6 +9,9 @@ It is a static site with no build step. Serve the folder over http(s):
 
 Then open http://localhost:8080. The camera, GPS, service worker and install features need **https** or **localhost**.
 
+## Deploy on Vercel
+Import the GitHub repo at vercel.com/new. Set Framework Preset to **Other**, leave the build command empty, and set the output directory to `.` (the repo root). `vercel.json` sets the caching and permission headers the service worker needs.
+
 ## Put it on your phone
 Upload this folder to any static HTTPS host: Netlify Drop (drag the folder onto app.netlify.com/drop), Vercel, Cloudflare Pages or GitHub Pages. Open the URL in Chrome on Android and choose **Install app**. Long-press the icon to get the **Start / Stop ride**, **Scan fuel QR** and **Import payment screenshot** shortcuts. Once installed, RodeOn also shows up in Android's share sheet for screenshots.
 
