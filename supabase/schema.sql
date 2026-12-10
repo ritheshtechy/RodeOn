@@ -20,6 +20,10 @@ begin new.server_updated_at := clock_timestamp(); return new; end $$;
 drop trigger if exists records_touch on public.records;
 create trigger records_touch before insert or update on public.records for each row execute function public.records_touch();
 
+-- Newer Supabase projects do not grant table access by default: allow signed-in users only (RLS still applies).
+revoke all on public.records from anon;
+grant select, insert, update, delete on public.records to authenticated;
+
 -- Row-level security: a rider can only ever read or write their own rows.
 alter table public.records enable row level security;
 drop policy if exists "records: own rows" on public.records;
