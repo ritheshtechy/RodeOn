@@ -550,7 +550,7 @@ async function ocr(file, onProgress, psm = '11') {
   const base = new URL('vendor/tesseract/', location.href).href;
   if (!tessWorker) {
     tessWorker = await window.Tesseract.createWorker('eng', 1, {
-      workerPath: base + 'worker.min.js', corePath: base, langPath: base, gzip: true,
+      workerPath: base + 'worker.min.js', corePath: base, langPath: base, gzip: !isNative, // the Android build unpacks .gz assets
       logger: m => onProgress && onProgress(m),
     });
   }
