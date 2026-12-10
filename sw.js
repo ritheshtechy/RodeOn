@@ -1,7 +1,7 @@
 // RodeOn service worker: offline app shell, Android share target, ride notification actions, background reminders.
-const VERSION = 'rodeon-v6';
-const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/db.js', 'js/util.js', 'js/ui.js', 'js/parse.js', 'js/calc.js', 'js/tracker.js', 'js/cloud.js', 'js/config.js', 'js/native.js', 'vendor/jsQR.js', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge.png'];
-const LAZY = /vendor\/|fonts\.(googleapis|gstatic)\.com/; // OCR engine, PDF library and fonts are cached on first use
+const VERSION = 'rodeon-v7';
+const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/db.js', 'js/util.js', 'js/ui.js', 'js/parse.js', 'js/calc.js', 'js/tracker.js', 'js/cloud.js', 'js/config.js', 'js/native.js', 'vendor/jsQR.js', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge.png', 'fonts/fonts.css', 'fonts/barlow-400.woff2', 'fonts/barlow-500.woff2', 'fonts/barlow-600.woff2', 'fonts/barlow-semi-condensed-500.woff2', 'fonts/barlow-semi-condensed-600.woff2', 'fonts/barlow-semi-condensed-700.woff2'];
+const LAZY = /vendor\//; // OCR engine and PDF library are cached on first use
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
@@ -13,8 +13,11 @@ self.addEventListener('fetch', e => {
   const sameOrigin = url.origin === location.origin;
   if (!sameOrigin && !LAZY.test(url.href)) return;
   if (e.request.mode === 'navigate') {
-    // Network first for the page so updates arrive, cached shell when offline.
-    e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(VERSION).then(x => x.put('index.html', c)); return r; }).catch(() => caches.match('index.html')));
+    // Open instantly from the cached shell, even on a weak signal, and refresh it in the background.
+    // Only the very first visit waits for the network. A new version shows on the next launch.
+    const net = fetch(e.request).then(r => { if (r.ok) { const c = r.clone(); caches.open(VERSION).then(x => x.put('index.html', c)); } return r; });
+    e.waitUntil(net.catch(() => {}));
+    e.respondWith(caches.match('index.html').then(hit => hit || net).catch(() => net));
     return;
   }
   e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(hit => {

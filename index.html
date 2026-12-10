@@ -10,10 +10,21 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="preload" href="fonts/barlow-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/barlow-semi-condensed-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="styles.css">
+<link rel="modulepreload" href="js/app.js">
+<link rel="modulepreload" href="js/db.js">
+<link rel="modulepreload" href="js/util.js">
+<link rel="modulepreload" href="js/ui.js">
+<link rel="modulepreload" href="js/parse.js">
+<link rel="modulepreload" href="js/calc.js">
+<link rel="modulepreload" href="js/tracker.js">
+<link rel="modulepreload" href="js/cloud.js">
+<link rel="modulepreload" href="js/config.js">
+<link rel="modulepreload" href="js/native.js">
+
 </head>
 <body data-mode="loading">
 <header class="top">
