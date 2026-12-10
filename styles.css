@@ -46,6 +46,8 @@ main{max-width:1180px;margin:0 auto;padding:16px max(14px,3vw) 24px}
 #syncDot{position:absolute;margin:-22px 0 0 22px;width:9px;height:9px;border-radius:50%;background:transparent}
 .acct{position:relative}#syncDot[data-s=idle]{background:#3cc7b6}#syncDot[data-s=syncing]{background:#ffb547}#syncDot[data-s=error]{background:#ff6b6b}#syncDot[data-s=offline]{background:#9aa3aa}
 /* generic */
+.btn.google{width:100%;background:#fff;color:#1f1f1f;border-color:#dadce0;min-height:48px}
+.or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px;margin:14px 0 4px}.or::before,.or::after{content:"";flex:1;border-top:1px solid var(--line)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin:0 0 14px}
 .card-h{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:8px}
 .card-h a{font-weight:600;text-decoration:none;font-size:15px}
